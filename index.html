@@ -48,11 +48,21 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
 .ficha dd { margin: 0; font-family: var(--f-data); font-size: 12px; overflow-wrap: anywhere; }
 .ayuda { position: absolute; bottom: 10px; right: max(12px, env(safe-area-inset-right, 0px)); font-size: 11px; color: var(--muted); }
 #carga { position: absolute; inset: 0; display: grid; place-items: center; font-size: 14px; color: var(--muted); }
-#mini { display: none; }
+/* Victor, 19.11.2026: botón para ocultar la lista de capas y más libertad para mover el 3D en el celular */
+#mini { white-space: nowrap; }
+.panel.cerrado { width: auto; padding: 8px 10px; }
+.panel.cerrado .cuerpo, .panel.cerrado .sub { display: none !important; }
+.gestos { position: absolute; right: max(12px, env(safe-area-inset-right, 0px)); top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 8px; }
+.gestos button { background: var(--panel); min-width: 64px; min-height: 40px; font-size: 13px; }
+.gestos button.on { background: var(--accent); color: var(--panel); }
+.solo-movil { display: none; }
+@media (max-width: 640px), (pointer: coarse) {
+  .solo-movil { display: block; }
+}
 @media (max-width: 640px) {
   .panel { top: auto; bottom: max(10px, env(safe-area-inset-bottom, 0px)); left: max(10px, env(safe-area-inset-left, 0px)); right: max(10px, env(safe-area-inset-right, 0px)); width: auto; max-height: 45%; }
-  .panel.cerrado .cuerpo { display: none; }
-  #mini { display: inline-block; }
+  .panel.cerrado { right: auto; }
+  .panel:not(.cerrado) ~ .gestos { display: none; }   /* con las capas abiertas, los botones no las tapan */
   .ficha { left: max(10px, env(safe-area-inset-left, 0px)); right: max(10px, env(safe-area-inset-right, 0px)); top: 10px; width: auto; }
   .ayuda { display: none; }
 }
@@ -64,9 +74,10 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
   <aside class="panel" id="panel">
     <div style="display:flex;justify-content:space-between;gap:8px;align-items:start">
       <div><h1>Pérgola PS-108 Fase 2</h1><div class="sub" id="resumen">Plazuela MARCOBRE · modelo Tekla</div></div>
-      <button id="mini" type="button">Capas</button>
+      <button id="mini" type="button" aria-expanded="true">Ocultar</button>
     </div>
     <div class="cuerpo" style="display:flex;flex-direction:column;gap:12px">
+      <div class="sub solo-movil">1 dedo: girar (o mover, con el botón Mover) · 2 dedos: acercar y desplazar · doble toque: acercar a ese punto</div>
       <div class="btns" role="group" aria-label="Vista">
         <button type="button" data-vista="iso" class="on">3D</button>
         <button type="button" data-vista="planta">Planta</button>
@@ -90,7 +101,12 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
       <dt>Caja</dt><dd id="fCaja"></dd>
     </dl>
   </div>
-  <div class="ayuda">Arrastra para girar · rueda para acercar · clic derecho para mover · toca una pieza para ver sus datos</div>
+  <div class="gestos" role="group" aria-label="Mover el modelo">
+    <button type="button" id="mGirar" class="on">Girar</button>
+    <button type="button" id="mMover">Mover</button>
+    <button type="button" id="mCentrar">Centrar</button>
+  </div>
+  <div class="ayuda">Arrastra para girar · rueda para acercar · clic derecho para mover · doble clic acerca a ese punto · clic en una pieza para ver sus datos</div>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -115,6 +131,10 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
   camera.up.set(0, 0, 1);                                  // Z de Tekla hacia arriba
   const controls = new THREE.OrbitControls(camera, canvas);
   controls.enableDamping = true;
+  controls.screenSpacePanning = true;
+  controls.zoomSpeed = 1.4;
+  if (matchMedia("(pointer: coarse)").matches) { controls.rotateSpeed = 1.3; controls.panSpeed = 1.4; }
+  controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
   scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8577, 0.75));
   const sol = new THREE.DirectionalLight(0xffffff, 0.65); sol.position.set(-0.6, -1, 1.4); scene.add(sol);
 
@@ -211,7 +231,8 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
     const c = caja.getCenter(new THREE.Vector3()); const s = caja.getSize(new THREE.Vector3());
     const r = Math.max(s.x, s.y, s.z) * 1.05;
     const dir = { iso: [-0.75, -1, 0.65], planta: [0, -0.0001, 1], frente: [0, -1, 0.08], lado: [1, 0, 0.08] }[tipo];
-    const d = new THREE.Vector3(...dir).normalize().multiplyScalar(r * 1.25);
+    const lejos = r * 0.5 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / Math.min(1, camera.aspect);  // celular vertical: más lejos
+    const d = new THREE.Vector3(...dir).normalize().multiplyScalar(lejos);
     controls.target.copy(c); camera.position.copy(c).add(d); controls.update();
     document.querySelectorAll("[data-vista]").forEach(b => b.classList.toggle("on", b.dataset.vista === tipo));
   }
@@ -219,7 +240,29 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
   document.querySelectorAll("[data-vista]").forEach(b => b.addEventListener("click", () => vista(b.dataset.vista)));
   document.getElementById("soloPergola").addEventListener("click", () => { mostrar(PERGOLA); encuadrar(PERGOLA); });
   document.getElementById("todo").addEventListener("click", () => { mostrar(null); encuadrar(null); });
-  document.getElementById("mini").addEventListener("click", () => document.getElementById("panel").classList.toggle("cerrado"));
+  const panel = document.getElementById("panel"), mini = document.getElementById("mini");
+  function panelCerrado(c) { panel.classList.toggle("cerrado", c); mini.textContent = c ? "Capas" : "Ocultar"; mini.setAttribute("aria-expanded", String(!c)); }
+  mini.addEventListener("click", () => panelCerrado(!panel.classList.contains("cerrado")));
+  if (matchMedia("(max-width: 640px)").matches) panelCerrado(true);   // en el celular empieza oculto: todo el 3D a la vista
+
+  // Modo de 1 dedo / botón izquierdo: girar o mover
+  function modo(mover) {
+    controls.touches.ONE = mover ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
+    controls.mouseButtons.LEFT = mover ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
+    controls.mouseButtons.RIGHT = mover ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
+    document.getElementById("mGirar").classList.toggle("on", !mover);
+    document.getElementById("mMover").classList.toggle("on", mover);
+  }
+  document.getElementById("mGirar").addEventListener("click", () => modo(false));
+  document.getElementById("mMover").addEventListener("click", () => modo(true));
+  document.getElementById("mCentrar").addEventListener("click", () => vista(document.querySelector("[data-vista].on")?.dataset.vista || "iso"));
+
+  // Doble toque o doble clic: el giro pasa a ser alrededor de ese punto y la cámara se acerca
+  function acercar(punto) {
+    const d = camera.position.clone().sub(controls.target);
+    d.setLength(Math.max(d.length() * 0.45, 1500));
+    controls.target.copy(punto); camera.position.copy(punto).add(d); controls.update();
+  }
 
   function encuadrar(lista) {
     caja = new THREE.Box3();
@@ -229,15 +272,22 @@ button.on { background: var(--accent); border-color: var(--accent); color: var(-
 
   // Selección de una pieza
   const ray = new THREE.Raycaster(); const ptr = new THREE.Vector2();
-  let marca = null, abajo = null;
-  canvas.addEventListener("pointerdown", (e) => { abajo = [e.clientX, e.clientY]; });
+  let marca = null, abajo = null, dedos = 0, varios = false, ultimo = null;
+  canvas.addEventListener("pointerdown", (e) => { dedos++; if (dedos > 1) varios = true; abajo = [e.clientX, e.clientY]; });
+  canvas.addEventListener("pointercancel", () => { dedos = Math.max(0, dedos - 1); if (!dedos) varios = false; });
   canvas.addEventListener("pointerup", (e) => {
-    if (!abajo || Math.hypot(e.clientX - abajo[0], e.clientY - abajo[1]) > 5) return;
+    dedos = Math.max(0, dedos - 1);
+    const gesto = varios; if (!dedos) varios = false;
+    if (gesto || !abajo || Math.hypot(e.clientX - abajo[0], e.clientY - abajo[1]) > 8) return;
     const r = canvas.getBoundingClientRect();
     ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(ptr, camera);
     const mallas = Object.values(capas).filter(c => c.grupo.visible).map(c => c.malla);
     const hit = ray.intersectObjects(mallas, false)[0];
+    const ahora = performance.now();
+    if (hit && ultimo && ahora - ultimo.t < 380 && Math.hypot(e.clientX - ultimo.x, e.clientY - ultimo.y) < 30) {
+      acercar(hit.point); ultimo = null;
+    } else ultimo = { t: ahora, x: e.clientX, y: e.clientY };
     if (marca) { scene.remove(marca); marca.geometry.dispose(); marca = null; }
     if (!hit) { document.getElementById("ficha").hidden = true; return; }
     const capa = Object.values(capas).find(c => c.malla === hit.object);
